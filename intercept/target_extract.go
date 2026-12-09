@@ -103,7 +103,7 @@ func extractDeclared(toolName string, input []byte) targetList {
 			out.urls = append(out.urls, strings.TrimSpace(u))
 		}
 	case "Bash", "shell_open", "Monitor":
-		out.scan(declaredFields(input).Command)
+		out.scan(redactNonTargetHeaders(declaredFields(input).Command))
 	case "shell_send":
 		out.scan(declaredFields(input).Text)
 	default:
@@ -207,6 +207,27 @@ var (
 	// A single label is not read as a host: user:1234 and image:22 are not targets.
 	reHostPort = regexp.MustCompile(`(?i)(?:localhost|[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?)*\.[a-z][a-z0-9\-]*[a-z0-9]):\d{1,5}`)
 )
+
+// reHeaderValue matches the value of an Origin or Referer request header. The
+// header names the page a request claims to come from, not the host the client
+// dials; a test value such as https://evil.invalid does not resolve, so reading
+// it as a target raises an approval that cannot pin an address and blocks the
+// whole call. The quote, space or '=' before the name keeps a host literally
+// named "origin" or "referer" (http://origin:8080/) out of the match and covers
+// curl's --header=Origin:... form.
+var reHeaderValue = regexp.MustCompile(`(?i)(^|[\s'"=])(origin|referer)\s*:\s*[^\s'"]+`)
+
+// reCurlReferer matches curl's -e/--referer option, which sets the Referer
+// header to the value that follows it.
+var reCurlReferer = regexp.MustCompile(`(?i)(^|\s)(-e|--referer)(\s+|=)(['"]?)[^\s'"]+`)
+
+// redactNonTargetHeaders removes the values of the Origin and Referer headers
+// (and curl's -e/--referer) from a command before its targets are read. Only
+// the scanned copy is changed; the command the tool runs is untouched.
+func redactNonTargetHeaders(cmd string) string {
+	cmd = reHeaderValue.ReplaceAllString(cmd, `${1}${2}:redacted`)
+	return reCurlReferer.ReplaceAllString(cmd, `${1}${2}${3}${4}redacted`)
+}
 
 // scan reads the targets of one string with the command-string rules. Each
 // form is blanked once it is read, so a later rule never reads part of it again.
