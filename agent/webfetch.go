@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/url"
+	"strings"
 
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
@@ -45,12 +47,47 @@ func withWebFetch(ctx context.Context, tools []actool.CoreTool, proxy, caCert st
 		disableDirect = true
 	}
 	webFetch := actool.NewWebFetch(actool.WebFetchConfig{Proxy: proxy, CACert: caCert, CheckRedirect: checkRedirect,
-		DialContext: dialer, DisableDirectRetry: disableDirect})
+		DialContext: allowProxyHop(proxy, dialer), DisableDirectRetry: disableDirect})
 	var wrapped actool.CoreTool = governedFetch{webFetch}
 	if SandboxRequired() {
 		wrapped = &sandboxScopeWebFetchTool{CoreTool: wrapped, policyFn: policyFn}
 	}
 	return append(tools[:len(tools):len(tools)], wrapped)
+}
+
+// allowProxyHop lets the client reach its configured proxy when the sandbox
+// dialer would otherwise apply the target policy to the proxy's own address.
+//
+// Through an HTTP(S) proxy the dialer only ever sees the proxy address, never
+// the target: sandboxScopeDialContextDynamic would resolve 127.0.0.1 (the
+// recording proxy) and refuse it as loopback, so every WebFetch through the
+// capture proxy failed before the request left the process. The target is
+// still checked: sandboxScopeWebFetchTool checks the input URL, the redirect
+// hook checks every hop, and the recording proxy applies the target gate to the
+// connection it opens. Only the exact configured proxy address bypasses the
+// dialer; every other address keeps the sandbox policy.
+func allowProxyHop(proxy string, next func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if proxy == "" {
+		return next
+	}
+	u, err := url.Parse(proxy)
+	if err != nil || u.Host == "" {
+		return next
+	}
+	host, port := u.Hostname(), u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if h, p, err := net.SplitHostPort(addr); err == nil && strings.EqualFold(h, host) && p == port {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		}
+		return next(ctx, network, addr)
+	}
 }
 
 // egressGovernor resolves the governor of a WebFetch call, once per call so a
