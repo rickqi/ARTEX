@@ -1,0 +1,20 @@
+# Rehearsal overlay: an isolated copy of the stack that never touches
+# /home/ubuntu/ARTEX/{data,keys} or the production ports 8787/8788.
+# `!override` replaces the base lists instead of merging them, so no production
+# bind mount and no production port can leak into the rehearsal containers.
+#   docker compose -p artex-rehearsal --env-file /home/ubuntu/artex-rehearsal/.env \
+#     -f docker-compose.yml -f docker-compose.rehearsal.yml up -d
+services:
+  artex:
+    ports: !override
+      - "127.0.0.1:9787:8787"
+      - "127.0.0.1:9788:8788"
+    volumes: !override
+      - /home/ubuntu/artex-rehearsal/data:/app/data
+      - /home/ubuntu/artex-rehearsal/keys:/app/keys
+      - /home/ubuntu/artex-rehearsal/skills:/app/skills
+  artex-runner:
+    volumes: !override
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /home/ubuntu/artex-rehearsal/data/tasks:/app/data/tasks
+      - /home/ubuntu/artex-rehearsal/data/egress-audit:/app/data/egress-audit

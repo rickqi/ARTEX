@@ -1,0 +1,38 @@
+# LOCAL BUILD PATCH (branch local/build-offline) — build arguments for networks
+# that cannot reach proxy.golang.org, github.com release assets, PyPI or the
+# Playwright CDN at usable speed. Use together with the base file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml build artex artex-runner
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml --profile build-only \
+#       build artex-worker artex-egress-proxy
+#
+# Remove this file and the Dockerfile patches to return to the upstream build.
+services:
+  artex:
+    build:
+      args:
+        GOPROXY: https://goproxy.cn,direct
+        GITHUB_MIRROR: https://ghfast.top/https://github.com
+        NPM_REGISTRY: https://registry.npmmirror.com
+        PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
+        NODE_MIRROR: https://cdn.npmmirror.com/binaries/node
+        # SHA-256 of the pinned tag archives (nuclei-templates v10.5.1, sqlmap 1.9.9).
+        SQLMAP_SHA256: f16341d9e22b4abd4ec387068ddb24c007c3cb4bfadab6b01ccedd1368c35f20
+        NUCLEI_TEMPLATES_SHA256: 30fe1cfaced4635f886e4a2673641bba86998dceec28e468274524e789aa56eb
+        # Playwright versions matching the browser builds seeded from the 0.7.1
+        # image (chromium 1248 for playwright, 1247 for @playwright/mcp|cli).
+        PLAYWRIGHT_VERSION: "1.64.1"
+        PLAYWRIGHT_MCP_VERSION: "0.0.83"
+        PLAYWRIGHT_CLI_VERSION: "0.1.22"
+  artex-runner:
+    build:
+      args:
+        GOPROXY: https://goproxy.cn,direct
+  artex-worker:
+    build:
+      args:
+        GOPROXY: https://goproxy.cn,direct
+  artex-egress-proxy:
+    build:
+      args:
+        GOPROXY: https://goproxy.cn,direct

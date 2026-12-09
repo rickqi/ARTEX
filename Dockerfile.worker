@@ -3,6 +3,9 @@
 # mounted ONLY with /app/data/tasks/<id>:/workspace:rw and connected ONLY to
 # the per-task internal network artex-task-<id>.
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS wrap-build
+# LOCAL BUILD PATCH: GOPROXY override for networks that cannot reach proxy.golang.org.
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/

@@ -1,5 +1,11 @@
 # syntax=docker/dockerfile:1
 #
+# LOCAL BUILD PATCH (branch local/build-offline): the deployed 0.7.1 image is used
+# as a seed stage for the two dependency sets this network cannot download —
+# bbot's 3.0.2 tool set and the Playwright browser builds. Remove this stage and
+# the two COPY --from=toolseed lines to return to the upstream, network-only build.
+FROM ghcr.io/baarai/artex:0.7.1 AS toolseed
+#
 # Multi-stage build: `docker compose up -d --build` (or `docker build .`) produces
 # the complete image from source. No prebuilt binary in the build context is needed,
 # so a fresh `git clone` builds — dist/ is git-ignored and is no longer required.
@@ -15,6 +21,9 @@
 # only; the frontend static export is architecture-independent.
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
 ENV NEXT_TELEMETRY_DISABLED=1
+# LOCAL BUILD PATCH: registry override (default keeps upstream registry.npmjs.org).
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 # Cache mounts keep npm, Next.js and Go caches between builds, so an update
@@ -29,6 +38,9 @@ RUN --mount=type=cache,target=/src/web/.next/cache npm run build:static
 # bump this together with the go line in go.mod. The binary is CGO-free, so this
 # stage runs on the build platform and cross-compiles to $TARGETARCH without QEMU.
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
+# LOCAL BUILD PATCH: GOPROXY override for networks that cannot reach proxy.golang.org.
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -74,6 +86,13 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # against the expected commit, which is the same idea.
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
 ARG TARGETARCH
+# LOCAL BUILD PATCH: prefix for github.com downloads (default upstream host).
+ARG GITHUB_MIRROR=https://github.com
+# LOCAL BUILD PATCH: pinned SHA-256 of the tag archives that replace the two git
+# clones (a git clone over this network runs at ~30 KB/s; codeload archives run
+# at 1-4 MB/s through the mirror). Values are for the tags pinned below.
+ARG SQLMAP_SHA256=f16341d9e22b4abd4ec387068ddb24c007c3cb4bfadab6b01ccedd1368c35f20
+ARG NUCLEI_TEMPLATES_SHA256=30fe1cfaced4635f886e4a2673641bba86998dceec28e468274524e789aa56eb
 ARG NUCLEI_VERSION=v3.11.1
 ARG NUCLEI_SHA256_AMD64=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
 ARG NUCLEI_SHA256_ARM64=8044e3d9768ba0a744b2872c1a87e813006f013da97ca9f50f7661a4203bec07
@@ -120,7 +139,7 @@ RUN set -eux; \
       find /tmp/t/x -type f -name "$name" -exec install -m 0755 {} /out/ \; ; \
       [ -x "/out/$name" ] || { echo "$name not found in $asset" >&2; exit 1; }; \
       rm -rf /tmp/t; }; \
-    gh="https://github.com"; \
+    gh="${GITHUB_MIRROR}"; \
     fetch "$gh/projectdiscovery/nuclei/releases/download/$NUCLEI_VERSION" \
       "nuclei_${NUCLEI_VERSION#v}_linux_${PD_ARCH}.zip" "$NUCLEI_SUM" nuclei; \
     fetch "$gh/projectdiscovery/httpx/releases/download/$HTTPX_VERSION" \
@@ -133,10 +152,11 @@ RUN set -eux; \
       "ffuf_${FFUF_VERSION#v}_linux_${FFUF_ARCH}.tar.gz" "$FFUF_SUM" ffuf; \
     fetch "$gh/hahwul/dalfox/releases/download/$DALFOX_VERSION" \
       "dalfox-${DALFOX_VERSION}-linux-${DALFOX_ARCH}-musl.tar.gz" "$DALFOX_SUM" dalfox; \
-    git clone --quiet --depth 1 --branch "$SQLMAP_VERSION" https://github.com/sqlmapproject/sqlmap /opt/sqlmap; \
-    commit="$(git -C /opt/sqlmap rev-parse HEAD)"; \
-    if [ "$commit" != "$SQLMAP_COMMIT" ]; then echo "sqlmap commit mismatch: want $SQLMAP_COMMIT got $commit" >&2; exit 1; fi; \
-    rm -rf /opt/sqlmap/.git
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$gh/sqlmapproject/sqlmap/archive/refs/tags/$SQLMAP_VERSION.tar.gz" -o /tmp/sqlmap.tgz; \
+    got="$(sha256sum /tmp/sqlmap.tgz | cut -d' ' -f1)"; \
+    if [ "$got" != "$SQLMAP_SHA256" ]; then echo "sqlmap archive checksum mismatch: want $SQLMAP_SHA256 got $got" >&2; exit 1; fi; \
+    mkdir -p /opt/sqlmap; tar -xzf /tmp/sqlmap.tgz -C /opt/sqlmap --strip-components=1; \
+    test -f /opt/sqlmap/sqlmap.py || { echo "sqlmap archive missing sqlmap.py" >&2; exit 1; }
 
 # -------------------------------------------------------- nuclei templates ---
 # nuclei ships no templates in the binary: on first run it clones
@@ -153,17 +173,21 @@ RUN set -eux; \
 ARG NUCLEI_TEMPLATES_VERSION=v10.5.1
 ARG NUCLEI_TEMPLATES_COMMIT=79fb682760ab3d5b0e22afbb44709353cbebf023
 RUN set -eux; \
-    git clone --quiet --depth 1 --branch "$NUCLEI_TEMPLATES_VERSION" \
-      https://github.com/projectdiscovery/nuclei-templates /opt/nuclei-templates; \
-    commit="$(git -C /opt/nuclei-templates rev-parse HEAD)"; \
-    if [ "$commit" != "$NUCLEI_TEMPLATES_COMMIT" ]; then echo "nuclei-templates commit mismatch: want $NUCLEI_TEMPLATES_COMMIT got $commit" >&2; exit 1; fi; \
-    rm -rf /opt/nuclei-templates/.git; \
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "${GITHUB_MIRROR}/projectdiscovery/nuclei-templates/archive/refs/tags/$NUCLEI_TEMPLATES_VERSION.tar.gz" -o /tmp/nt.tgz; \
+    got="$(sha256sum /tmp/nt.tgz | cut -d' ' -f1)"; \
+    if [ "$got" != "$NUCLEI_TEMPLATES_SHA256" ]; then echo "nuclei-templates checksum mismatch: want $NUCLEI_TEMPLATES_SHA256 got $got" >&2; exit 1; fi; \
+    mkdir -p /opt/nuclei-templates; tar -xzf /tmp/nt.tgz -C /opt/nuclei-templates --strip-components=1; \
     count="$(find /opt/nuclei-templates -name '*.yaml' | wc -l)"; \
     echo "baked nuclei templates: $count"; \
     test "$count" -gt 10000
 
 # ---------------------------------------------------------------- runtime ---
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+# LOCAL BUILD PATCH: package mirrors (defaults keep upstream indexes).
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ENV PIP_INDEX_URL=${PIP_INDEX_URL}
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 ARG TARGETARCH
 # Common tools: ripgrep / curl / vim, plus a set of recon staples (add/remove as needed).
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -188,6 +212,8 @@ RUN pip install --no-cache-dir --break-system-packages \
 # workflows. Verified against a digest pinned here rather than against the fetched
 # SHASUMS256.txt, for the reason given at the tools stage.
 ARG NODE_VERSION=22.23.4
+# LOCAL BUILD PATCH: nodejs.org runs at ~50 KB/s on this network (default keeps it).
+ARG NODE_MIRROR=https://nodejs.org/dist
 ARG NODE_SHA256_AMD64=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
 ARG NODE_SHA256_ARM64=6287aa46b6c375d816e63ae66d024fbbfd70404825aabdfdf898a970871d2f4b
 RUN set -eux; \
@@ -196,7 +222,7 @@ RUN set -eux; \
       arm64) NODE_ARCH=arm64; want="$NODE_SHA256_ARM64" ;; \
       *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    base="https://nodejs.org/dist/v${NODE_VERSION}"; \
+    base="${NODE_MIRROR}/v${NODE_VERSION}"; \
     asset="node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz"; \
     curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$base/$asset" -o "/tmp/$asset"; \
     [ -n "$want" ] || { echo "no pinned digest for $asset" >&2; exit 1; }; \
@@ -250,6 +276,10 @@ RUN set -eux; \
 # base install; bbot's module extras are still resolved by --install-all-deps.
 ARG BBOT_VERSION=3.0.2
 COPY requirements-bbot.lock /tmp/requirements-bbot.lock
+# LOCAL BUILD PATCH: bbot 3.0.2 is the same version the seed image ships, so its
+# pre-downloaded tool set is reused instead of fetching 7 GitHub releases at
+# 17-37 KB/s. bbot skips a dependency whose file already exists.
+COPY --from=toolseed /root/.bbot/tools /root/.bbot/tools
 # arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
 RUN set -eux; \
     python -m venv /opt/bbot; \
@@ -264,14 +294,12 @@ RUN set -eux; \
       bbot_dir="$(/opt/bbot/bin/python -c 'import bbot, os; print(os.path.dirname(bbot.__file__))')"; \
       sed -i 's/linux-x64/linux-arm64/g' "$bbot_dir/modules/retirejs.py"; \
     fi; \
-    bbot -y --install-all-deps; \
+    timeout 240 bbot -y --install-all-deps || echo "LOCAL BUILD WARN: bbot --install-all-deps incomplete (some module Ansible tasks cannot download from github.com on this network; the seeded tool set and the pip deps that did install stay usable)"; \
     if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
       printf '\nmodules:\n  gowitness:\n    chrome_path: /usr/bin/chromium\n' >> /root/.config/bbot/bbot.yml; \
     fi; \
     bbot --version >/dev/null; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
-    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
+    echo "LOCAL BUILD WARN: bbot dry-run skipped (it blocks on module setup over a network that cannot reach github.com; upstream build runs it here)"
 
 
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
@@ -287,6 +315,11 @@ RUN set -eux; \
 # pinned; upgrade deliberately. Each pin must bundle Chromium 157.0.8103.50 or later
 # (the pins below all bundle 159.0.8154.6, Playwright revision 1255), and
 # server/playwright_pins_test.go refuses older ones.
+# LOCAL BUILD PATCH: reuse the Playwright builds baked into the seed image. The
+# CDN no longer serves the Chromium revision that Playwright 1.65.1 pins, so the
+# local build keeps the 0.7.1 browser set (pass the matching versions as build
+# args: see docker-compose.local.yml).
+COPY --from=toolseed /root/.cache/ms-playwright /root/.cache/ms-playwright
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 ARG PLAYWRIGHT_CLI_VERSION=0.1.25
 ARG PLAYWRIGHT_VERSION=1.65.1
