@@ -1,0 +1,8 @@
+# Local workaround, not part of the project: Docker Hub is unreachable from this
+# network. Same postgres image and the same pinned digest as docker-compose.ghcr.yml,
+# served by AWS's mirror of the official Docker Library images; the digest pins the
+# content. Use it together with the GHCR file:
+#   docker compose -f docker-compose.ghcr.yml -f docker-compose.hub-mirror.yml <cmd>
+services:
+  postgres:
+    image: public.ecr.aws/docker/library/postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
