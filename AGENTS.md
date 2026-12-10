@@ -82,11 +82,11 @@ docker exec artex-postgres-1 psql -U artex -d artex -tAc "select max(version) fr
 | 分支 | 提交 | 含义 |
 |---|---|---|
 | `origin/main` | `5967e8f` | = 上游 `BaaRai/main`（0/0） |
-| `origin/local/build-offline` | `547a447` + 文档提交 | 全部本地修改 + 3 个 fork 修复 + 上游；**部署版本 `547a447`**（本文档提交不重建） |
+| `origin/local/build-offline` | 代码 `547a447` + 后续文档提交（HEAD 以远程为准） | 全部本地修改 + 3 个 fork 修复 + 上游；**部署版本 `547a447`**（文档提交不重建） |
 | `origin/archive/fork-main-merge-20261210` | `d374b10` | 历史归档 |
 | `origin/fix/webfetch-proxy-hop` 等 3 个 | `a209047` / `e428e8e` / `d804b82` | fork 修复分支 |
 | 本地 `main` | `5967e8f` | 跟踪 `upstream/main` |
-| 本地 `local/build-offline` | `547a447` | 跟踪 `origin/local/build-offline`，与远程 0/0 |
+| 本地 `local/build-offline` | 同远程 HEAD | 跟踪 `origin/local/build-offline`，保持 0/0 |
 
 ## 6. 与部署环境的耦合（本机）
 
