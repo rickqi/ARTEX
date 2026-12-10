@@ -527,12 +527,16 @@ WHERE company_source = 'scope'`); err != nil {
 		return "", err
 	}
 
-	// Domain-based attribution (root_domain exact match).
+	// Domain-based attribution: the asset's root domain or its exact host must
+	// equal the scope domain. The host arm is what attributes a subdomain,
+	// service or endpoint when the scope names that FQDN (www.example.com)
+	// rather than its registrable root (example.com).
 	if _, err := tx.Exec(`
 WITH matched AS (
     SELECT DISTINCT ON (a.id) a.id AS asset_id, cs.company_id
     FROM assets a
-    JOIN company_scope cs ON cs.kind = 'domain' AND a.root_domain = cs.domain
+    JOIN company_scope cs ON cs.kind = 'domain'
+      AND (a.root_domain = cs.domain OR a.domain = cs.domain)
     WHERE a.company_id IS NULL
       AND a.type IN ('root_domain','subdomain','service','endpoint')
       AND a.root_domain IS NOT NULL
@@ -735,24 +739,32 @@ func (s *CompanyStore) ResolveCompany(rootDomain, ipStr string) (*int64, error) 
 }
 
 // ResolveCompanyWithICP mirrors RecomputeAttribution for insert-time ownership.
-// ICP is consulted only after domain and IP/CIDR fail to match.
+// It is the two-argument form (root domain + IP) used by callers that do not
+// know the asset's exact host: the host is taken to be the root domain.
 func (s *CompanyStore) ResolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
-	return resolveCompanyWithICP(s.db, rootDomain, ipStr, icp)
+	return s.ResolveCompanyForAsset(rootDomain, rootDomain, ipStr, icp)
+}
+
+// ResolveCompanyForAsset mirrors RecomputeAttribution for insert-time ownership:
+// a scope domain matches the asset's root domain or its exact host, then
+// IP/CIDR, then normalized ICP. domain may be empty for an IP-only asset.
+func (s *CompanyStore) ResolveCompanyForAsset(domain, rootDomain, ipStr, icp string) (*int64, error) {
+	return resolveCompanyForAsset(s.db, domain, rootDomain, ipStr, icp)
 }
 
 type companyScopeQueryer interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-func resolveCompanyWithICP(q companyScopeQueryer, rootDomain, ipStr, icp string) (*int64, error) {
-	if rootDomain != "" {
+func resolveCompanyForAsset(q companyScopeQueryer, domain, rootDomain, ipStr, icp string) (*int64, error) {
+	if domain != "" || rootDomain != "" {
 		var cid int64
 		err := q.QueryRow(`
 SELECT company_id FROM company_scope
 WHERE kind = 'domain'
-  AND domain = $1
+  AND (domain = $1 OR domain = $2)
 ORDER BY length(domain) DESC, company_id
-LIMIT 1`, rootDomain).Scan(&cid)
+LIMIT 1`, domain, rootDomain).Scan(&cid)
 		if err == nil {
 			return &cid, nil
 		}
