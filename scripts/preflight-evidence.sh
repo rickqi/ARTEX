@@ -66,10 +66,10 @@ fi
 echo "== recording proxy / CA =="
 if nc -z 127.0.0.1 8788 2>/dev/null; then pass "recording proxy 127.0.0.1:8788 reachable"; else bad "recording proxy 127.0.0.1:8788 not reachable"; fi
 if [ -s "$CA" ]; then pass "MITM CA present: $CA"; else bad "MITM CA missing: $CA"; fi
-if docker exec "$PANEL" sh -c "strings /app/artex | grep -q allowProxyHop" 2>/dev/null; then
-  pass "panel binary contains WebFetch proxy-hop fix"
+if docker exec "$PANEL" sh -c "strings /app/artex | grep -q SandboxProxyHop" 2>/dev/null; then
+  pass "panel binary contains upstream WebFetch recording-proxy hop"
 else
-  warn "panel binary does not look like it contains allowProxyHop (WebFetch may still be blocked)"
+  warn "panel binary does not look like it contains SandboxProxyHop (WebFetch may still be blocked)"
 fi
 
 echo "== capture / binding settings =="
