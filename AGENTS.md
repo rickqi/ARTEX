@@ -27,16 +27,16 @@
 
 | 层 | 技术 |
 |---|---|
-| 后端 | Go **1.26.11**（`go.mod`），单二进制，`-tags embedui` 内嵌前端 |
+| 后端 | Go **1.26.12**（`go.mod`），单二进制，`-tags embedui` 内嵌前端 |
 | 前端 | Next.js **16.4.6**、React 19、TypeScript 5.9、Tailwind 4、Biome（静态导出进 `server/webui/dist`） |
-| 数据库 | PostgreSQL **16**，迁移在 `db/migrations/`（编号 SQL，启动时按序自动执行，共 29 个） |
+| 数据库 | PostgreSQL **16**，迁移在 `db/migrations/`（编号 SQL，启动时按序自动执行，共 36 个） |
 | 运行 | Docker Engine + Compose v2 + buildx；沙箱模式依赖 `artex-runner` |
 
 ### 目录地图
 
 | 路径 | 职责 |
 |---|---|
-| `cmd/` | 8 个入口：`artex`（面板）、`artex-runner`（沙箱控制面）、`artex-egress-proxy`（出站代理）、`artex-exec-wrap` / `artex-nmap`（worker 侧包装）、`artex-mcp-bridge`、`artex-evidence-verify`、`artex-archive-check` |
+| `cmd/` | 9 个入口：`artex`（面板）、`artex-runner`（沙箱控制面）、`artex-egress-proxy`（出站代理）、`artex-exec-wrap` / `artex-nmap`（worker 侧包装）、`artex-mcp-bridge` / `artex-mcp-server`、`artex-evidence-verify`、`artex-archive-check` |
 | `agent/` | LLM 角色与工具：goal/planner/worker/mainagent/retester、工具目录、prompt、预算、证据/事实 |
 | `server/` | HTTP API（约 270 路由）、编排 `Manager`/`Engine`、JWT、SSE、隔离自检 |
 | `db/` | 全部持久化、迁移、AES-256-GCM 密钥列（`secrets.go`） |
@@ -50,7 +50,7 @@
 | `notify/` `report/` `sidequestion/` `chatbridge/` | 通知、报告渲染、人工问答、聊天桥 |
 | `web/` | Next.js 前端源码与 21 个 `npm run test:*` 测试脚本 |
 | `skills/` | 14 个 skill（每个目录一个 `SKILL.md`，由 `SkillDir()` 加载） |
-| `docs/` | 29 份 Markdown 文档 + `examples/`（架构、运维、沙箱、流量、部署等，见第 9 节） |
+| `docs/` | 39 份 Markdown 文档 + `examples/`（架构、运维、沙箱、流量、部署等，见第 9 节） |
 | `scripts/` | `backup.sh`、`rotate-secrets.sh`、posture 检查、基准等 |
 | `data/` `keys/` | 运行时数据与密钥（**都不入库**；`keys/` 必须随数据库备份） |
 
@@ -137,7 +137,7 @@ cd web && npm run check             # Biome 检查
 | 文件 | 用途 |
 |---|---|
 | `docker-compose.yml` | 源码构建基础栈（`artex:local` 等），**本机当前使用** |
-| `docker-compose.local.yml` | 本机构建参数（GOPROXY / GitHub / npm / PyPI / node 镜像） |
+| `docker-compose.local.yml` | 本机构建参数（GOPROXY / npm / PyPI / node 镜像、Playwright 版本 pin） |
 | `docker-compose.ghcr.yml` | 官方发布镜像（`ghcr.io/baarai/*`），不需要 checkout 构建 |
 | `docker-compose.hub-mirror.yml` | 本网络 Docker Hub 不可达时替换 postgres 镜像源（fork 提交） |
 | `docker-compose.egress.yml` | 可选 egress-guard 强制（`EGRESS_MODE=enforce`） |
@@ -169,7 +169,8 @@ sudo ./scripts/backup.sh --with-data --keep 7    # DB dump（+ data/）；不含
 
 - `rickqi/ARTEX` 是 **fork**：`parent` 与 `source` 均为 `BaaRai/ARTEX`，默认分支 `main`。
 - 远端：`origin` = fork（fetch HTTPS，push SSH `git@github.com:rickqi/ARTEX.git`）；
-  `upstream` = `https://github.com/BaaRai/ARTEX.git`（只读同步）。
+  `upstream` = `https://github.com/BaaRai/ARTEX.git`（只读同步）；HTTPS 抓取不稳定时可用
+  只读镜像 `upstream-ssh` = `ssh://git@github.com/BaaRai/ARTEX.git` 抓取同一分支。
 - 核心约定：**`main` 做纯镜像，所有本地改动只放在固定分支。**
 
 ### 6.2 分支模型
@@ -217,36 +218,42 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml down
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --no-build
 ```
 
-## 7. 当前运行实例（本机，2026-12-10）
+## 7. 当前运行实例（本机，2026-12-18）
 
 | 项 | 值 |
 |---|---|
-| 部署版本 | `version=547a447`（其后仅有 AGENTS.md 文档提交，不重建） |
+| 部署版本 | `version=0.7.2`，revision `1c8c81b2`（0.7.2 合入 + 本地构建补丁；其后文档提交不重建） |
 | 镜像 | `artex:local` / `artex-runner:local` / `artex-worker:local` / `artex-egress-proxy:local` |
 | 编排 | `docker-compose.yml` + `docker-compose.local.yml`（本地构建路径） |
-| 数据库 | `schema_migrations` max = **29**，74 表，settings 41，users 1 |
+| 数据库 | `schema_migrations` max = **36**（0.7.2 迁移 0030–0036 已应用），78 表，settings 41，users 1 |
 | 端口 | `127.0.0.1:8787`（控制台）、`127.0.0.1:8788`（录制代理） |
 | 远程访问 | SSH 隧道：`ssh -N -L 8787:127.0.0.1:8787 -L 8788:127.0.0.1:8788 ubuntu@118.195.148.138`，再开 `http://127.0.0.1:8787` |
 | 管理员凭据 | `/home/ubuntu/ARTEX-ADMIN-CREDENTIALS.txt`（600），用户名 `ARTEX` |
 | LLM | **未配置**（日志 `[engine] no LLM provider configured — engine idle`；配置前不执行任务） |
-| 备份 | `/home/ubuntu/backups/artex-cutover-20261210-003213/`（切镜像前：dump + keys + data + env + compose） |
+| 备份 | `/home/ubuntu/backups/artex-0.7.2-20261218-001459/`（0.7.2 升级前：dump + keys + data + env + compose） |
 | 演练环境 | `-p artex-rehearsal`（端口 9787/9788，独立卷；`docker-compose.rehearsal.yml`） |
 
-分支状态：`origin/main` = `5967e8f`（= 上游）；`origin/local/build-offline` 为固定分支
-（代码 `547a447` + 后续文档提交）；`origin/archive/fork-main-merge-20261210` = `d374b10`；
-`fix/*` 三个修复分支保留。
+分支状态：`origin/local/build-offline` 为固定分支（`1c8c81b2` = 0.7.2 合并 + 本地构建补丁）。
+fork `main` 当前为 `0afae957`（fork 自己的 v0.7.2 集成分支，含 9 个 fork 提交，比上游 `9c5069c6`
+落后 9、领先 92）——按"不覆盖他人工作"原则本次未重置；上游 `main` = `9c5069c6`。
+`origin/archive/fork-main-merge-20261210` = `d374b10`；`fix/*` 三个修复分支保留。
 
 ## 8. 已知限制（不要误判为回归）
 
-- **bbot 模块依赖**：本机构建时 `bbot -y --install-all-deps` 部分 Ansible 任务无法访问 GitHub
-  （trajan/trufflehog 等），已容错跳过；预置工具与已装 pip 依赖可用。
-- **Playwright 浏览器**：镜像内为 0.7.1 的 Chromium 1248（playwright）/ 1247（@playwright/mcp|cli）；
-  上游 0.7.2 要的 1255 在当前 CDN 不可下载。
+- **第三方工具来源**：0.7.2 的工具 pin 与 0.7.1 完全相同，`Dockerfile` 的 `toolseed` 阶段直接
+  从本地 `ghcr.io/baarai/artex:0.7.1` 复制 6 个侦察工具、sqlmap、nuclei-templates、bbot 工具与
+  Playwright 浏览器；不再访问 github.com。该阶段仅适用于 amd64。
+- **bbot**：升级到 3.1.0（meteorjson 替换 orjson）；工具集来自 0.7.1 镜像，`--install-all-deps`
+  限时 240 秒容错，`--dry-run` 断言降级为告警。
+- **Playwright 浏览器**：仍为 0.7.1 的 Chromium 1248（playwright 1.64.1）/ 1247（mcp 0.0.83、cli
+  0.1.22）；上游 0.7.2 想要的 1255 在当前 CDN 不可下载。
+- **WebFetch**：采用上游 0.7.2 版本；fork 的 `allowProxyHop`（a209047）已移除（与 0.7.2 的
+  pinned dialer 冲突，曾导致两个测试失败），fork-only 测试同时删除。
 - **runner 版本显示**：`artex-runner` 日志显示 `version=dev`（compose 未给 runner 传版本号），仅显示问题。
 - **文档时效**：`/home/ubuntu/ARTEX-DEPLOYMENT-REPORT-20261209.md` 与 `docs/DEPLOY-GUIDE.zh-CN.md`
   的版本/部署方式描述已过期，以本文件第 7 节为准。
-- **网络**：本机需要镜像（`docker-compose.local.yml`）；直连 proxy.golang.org、GitHub Releases、
-  nodejs.org、PyPI、Playwright CDN 均不可用或极慢。
+- **网络**：`goproxy.cn`、`registry.npmmirror.com`、`cdn.npmmirror.com`、`pypi.tuna` 可用；
+  `ghfast.top` 已不可解析，GitHub Releases/直连与 Playwright CDN 不可用或极慢。
 
 ## 9. Agent 工作约定
 
