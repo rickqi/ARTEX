@@ -91,7 +91,7 @@
 
 ### 依赖
 
-Go 1.26.11、Node 22+（npm）、Docker + Compose v2 + buildx；原生跑需要 PostgreSQL 16。
+Go 1.26.12、Node 22+（npm）、Docker + Compose v2 + buildx；原生跑需要 PostgreSQL 16。
 
 ### 构建
 
