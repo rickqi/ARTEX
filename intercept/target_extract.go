@@ -32,7 +32,7 @@ var noTargetTools = strSet(
 	"set_goals", "set_constraints", "list_goals", "prove_goal", "goal_met",
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
 	"list_untested_assets", "list_companies", "report_finding", "record_fact",
-	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "record_coverage",
+	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output", "ingest_android_surface", "record_coverage",
 	// taxonomy lookup: the input is an id or a keyword, never a connection
 	"knowledge_lookup",
 	// cross-task orchestration, findings and retests (server)
@@ -41,6 +41,7 @@ var noTargetTools = strSet(
 	"list_task_worker_traces", "search_task_worker_traces", "get_task_node_detail",
 	"update_finding_report", "get_finding_traffic", "bind_finding_traffic",
 	"get_finding_retest_context", "record_finding_retest_result",
+	"set_finding_status",
 	"delete_assets_by_host", "create_skill", "update_skill_file",
 	// local static analysis: inputs are paths, job ids and filters, never a connection
 	"ghidra_status", "ghidra_analyze", "ghidra_job", "ghidra_functions",
@@ -51,7 +52,7 @@ var noTargetTools = strSet(
 	// it mentions are the ones the task already worked with, not a request.
 	"Compress",
 	// recorded traffic
-	"traffic_search", "traffic_get", "traffic_blob", "traffic_messages", "diff_identity", "traffic_surface",
+	"traffic_search", "traffic_get", "traffic_blob", "traffic_messages", "diff_identity", "traffic_surface", "traffic_object_flow", "traffic_blind_diff", "traffic_ai_surface", "traffic_signals",
 )
 
 // ExtractTargets returns the network targets a tool call declares in its
@@ -108,13 +109,13 @@ func extractDeclared(toolName string, input []byte) targetList {
 			out.urls = append(out.urls, strings.TrimSpace(u))
 		}
 	case "Bash", "shell_open", "Monitor":
-		out.scan(redactNonTargetHeaders(declaredFields(input).Command))
+		out.scanCommand(declaredFields(input).Command)
 	case "shell_send":
 		f := declaredFields(input)
-		out.scan(f.Text)
-		out.scan(f.Paste)
+		out.scanCommand(f.Text)
+		out.scanCommand(f.Paste)
 		if decoded := decodeDeclaredHex(f.Hex); decoded != "" {
-			out.scan(decoded)
+			out.scanCommand(decoded)
 		}
 	default:
 		out.scanStrings(input)
@@ -246,30 +247,12 @@ var (
 	reHostPort = regexp.MustCompile(`(?i)(?:localhost|[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_\-]*[a-z0-9_])?)*\.[a-z][a-z0-9\-]*[a-z0-9]):\d{1,5}`)
 )
 
-// reHeaderValue matches the value of an Origin or Referer request header. The
-// header names the page a request claims to come from, not the host the client
-// dials; a test value such as https://evil.invalid does not resolve, so reading
-// it as a target raises an approval that cannot pin an address and blocks the
-// whole call. The quote, space or '=' before the name keeps a host literally
-// named "origin" or "referer" (http://origin:8080/) out of the match and covers
-// curl's --header=Origin:... form.
-var reHeaderValue = regexp.MustCompile(`(?i)(^|[\s'"=])(origin|referer)\s*:\s*[^\s'"]+`)
-
-// reCurlReferer matches curl's -e/--referer option, which sets the Referer
-// header to the value that follows it.
-var reCurlReferer = regexp.MustCompile(`(?i)(^|\s)(-e|--referer)(\s+|=)(['"]?)[^\s'"]+`)
-
-// redactNonTargetHeaders removes the values of the Origin and Referer headers
-// (and curl's -e/--referer) from a command before its targets are read. Only
-// the scanned copy is changed; the command the tool runs is untouched.
-func redactNonTargetHeaders(cmd string) string {
-	cmd = reHeaderValue.ReplaceAllString(cmd, `${1}${2}:redacted`)
-	return reCurlReferer.ReplaceAllString(cmd, `${1}${2}${3}${4}redacted`)
-}
-
 // scan reads the targets of one string with the command-string rules. Each
 // form is blanked once it is read, so a later rule never reads part of it again.
 func (l *targetList) scan(s string) {
+	if filtered, ok := blankNonRoutingHeaderValues(s); ok {
+		s = filtered
+	}
 	l.scanWithDepth(s, 0)
 }
 
