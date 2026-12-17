@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 #
 # LOCAL BUILD PATCH (branch local/build-offline): the deployed 0.7.1 image is used
-# as a seed stage for the two dependency sets this network cannot download —
-# bbot's 3.0.2 tool set and the Playwright browser builds. Remove this stage and
-# the two COPY --from=toolseed lines to return to the upstream, network-only build.
+# as a seed for the dependency sets this network cannot download — the pinned
+# recon tools, sqlmap, nuclei-templates, bbot tools and Playwright browsers.
+# Tool pins are identical between 0.7.1 and 0.7.2, so the content is the same.
 FROM ghcr.io/baarai/artex:0.7.1 AS toolseed
 #
 # Multi-stage build: `docker compose up -d --build` (or `docker build .`) produces
@@ -19,9 +19,9 @@ FROM ghcr.io/baarai/artex:0.7.1 AS toolseed
 # ---------------------------------------------------------------- frontend ---
 # Pinned to the Node 22 line the CI/release workflows use. On the build platform
 # only; the frontend static export is architecture-independent.
-FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS web
 ENV NEXT_TELEMETRY_DISABLED=1
-# LOCAL BUILD PATCH: registry override (default keeps upstream registry.npmjs.org).
+# LOCAL BUILD PATCH: npm registry override (default keeps upstream registry.npmjs.org).
 ARG NPM_REGISTRY=https://registry.npmjs.org
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 WORKDIR /src/web
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/src/web/.next/cache npm run build:static
 # GOTOOLCHAIN=local, so a floating 1.26 tag that lags go.mod fails the build;
 # bump this together with the go line in go.mod. The binary is CGO-free, so this
 # stage runs on the build platform and cross-compiles to $TARGETARCH without QEMU.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 # LOCAL BUILD PATCH: GOPROXY override for networks that cannot reach proxy.golang.org.
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
@@ -85,101 +85,23 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # sqlmap has no release binaries: it is a shallow clone of a pinned tag, checked
 # against the expected commit, which is the same idea.
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
+# LOCAL BUILD PATCH (branch local/build-offline): every third-party artifact is
+# copied from the deployed 0.7.1 image instead of downloaded from github.com.
+# The tool pins are identical between 0.7.1 and 0.7.2 (nuclei v3.11.1, httpx
+# v1.12.0, subfinder v2.17.0, katana v1.8.0, ffuf v2.3.0, dalfox v3.2.4,
+# sqlmap 1.9.9, nuclei-templates v10.5.1), so the bytes are the same as an
+# upstream download would produce. This stage is amd64-only: it copies from an
+# amd64 image. Drop it to build with the upstream downloads when github.com is
+# reachable at a usable speed.
 ARG TARGETARCH
-# LOCAL BUILD PATCH: prefix for github.com downloads (default upstream host).
-ARG GITHUB_MIRROR=https://github.com
-# LOCAL BUILD PATCH: pinned SHA-256 of the tag archives that replace the two git
-# clones (a git clone over this network runs at ~30 KB/s; codeload archives run
-# at 1-4 MB/s through the mirror). Values are for the tags pinned below.
-ARG SQLMAP_SHA256=f16341d9e22b4abd4ec387068ddb24c007c3cb4bfadab6b01ccedd1368c35f20
-ARG NUCLEI_TEMPLATES_SHA256=30fe1cfaced4635f886e4a2673641bba86998dceec28e468274524e789aa56eb
-ARG NUCLEI_VERSION=v3.11.1
-ARG NUCLEI_SHA256_AMD64=ea63d4ae232808cd7c6bc00d0142428e231fab59dae01042246097d195835ab6
-ARG NUCLEI_SHA256_ARM64=8044e3d9768ba0a744b2872c1a87e813006f013da97ca9f50f7661a4203bec07
-ARG HTTPX_VERSION=v1.12.0
-ARG HTTPX_SHA256_AMD64=9d8439e8b6c9aa7d1e2314817a392e00d5178da3af5652f7475f88868f418f76
-ARG HTTPX_SHA256_ARM64=fd7b123c1dfbc3d69f19f524e4eebcd6ec06b9a6cbd56813c76f11645197331e
-ARG SUBFINDER_VERSION=v2.17.0
-ARG SUBFINDER_SHA256_AMD64=a39c3e5c7a26ef3c430915c4d6cbf7716a00f26769a75e9405aba796142eba37
-ARG SUBFINDER_SHA256_ARM64=24913d49dddc1d3a5e99a4a7580da5be980959b9415b96f52c4f7f4124392190
-ARG KATANA_VERSION=v1.8.0
-ARG KATANA_SHA256_AMD64=cb027ae99d0757061b70c07a15c7a80f62c5a535ab52c4a329f80c4b0a7309d2
-ARG KATANA_SHA256_ARM64=80e269210727a855511ffac8dfb01297b2344742acec71a35e8ba4a67a90f0f2
-ARG FFUF_VERSION=v2.3.0
-ARG FFUF_SHA256_AMD64=b2a3c725fcb9da175159682f54d6e9149f2905b00d84d155e7efc5d599975ceb
-ARG FFUF_SHA256_ARM64=e2d712615d53da797ee929006e41f2df5a7960a5353133db9c150ddaa22ae4e8
-ARG DALFOX_VERSION=v3.2.4
-ARG DALFOX_SHA256_AMD64=c11cfd2f8261973f0a2a2a1eba5a147ce77712a29acfa6343f9847fb8bb7eca2
-ARG DALFOX_SHA256_ARM64=fd56b0b7da2d06868cd73b504f41d21314629feffcd5bdc97718db1c9dd2fa70
-ARG SQLMAP_VERSION=1.9.9
-ARG SQLMAP_COMMIT=cceda39208b5aad478de2c3f731df4239d9881f6
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git unzip \
-    && rm -rf /var/lib/apt/lists/*
-RUN set -eux; \
-    case "${TARGETARCH:-amd64}" in \
-      amd64) PD_ARCH=amd64; FFUF_ARCH=amd64; DALFOX_ARCH=x86_64; \
-             NUCLEI_SUM="$NUCLEI_SHA256_AMD64"; HTTPX_SUM="$HTTPX_SHA256_AMD64"; \
-             SUBFINDER_SUM="$SUBFINDER_SHA256_AMD64"; KATANA_SUM="$KATANA_SHA256_AMD64"; \
-             FFUF_SUM="$FFUF_SHA256_AMD64"; DALFOX_SUM="$DALFOX_SHA256_AMD64" ;; \
-      arm64) PD_ARCH=arm64; FFUF_ARCH=arm64; DALFOX_ARCH=aarch64; \
-             NUCLEI_SUM="$NUCLEI_SHA256_ARM64"; HTTPX_SUM="$HTTPX_SHA256_ARM64"; \
-             SUBFINDER_SUM="$SUBFINDER_SHA256_ARM64"; KATANA_SUM="$KATANA_SHA256_ARM64"; \
-             FFUF_SUM="$FFUF_SHA256_ARM64"; DALFOX_SUM="$DALFOX_SHA256_ARM64" ;; \
-      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac; \
-    mkdir -p /out; \
-    fetch() { base="$1"; asset="$2"; want="$3"; name="$4"; \
-      rm -rf /tmp/t; mkdir -p /tmp/t/x; \
-      curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$base/$asset" -o "/tmp/t/$asset"; \
-      if [ -z "$want" ]; then echo "no pinned digest for $asset" >&2; exit 1; fi; \
-      got="$(sha256sum "/tmp/t/$asset" | cut -d' ' -f1)"; \
-      if [ "$want" != "$got" ]; then echo "checksum mismatch for $asset: want $want got $got" >&2; exit 1; fi; \
-      case "$asset" in *.zip) unzip -q "/tmp/t/$asset" -d /tmp/t/x ;; *) tar -xzf "/tmp/t/$asset" -C /tmp/t/x ;; esac; \
-      find /tmp/t/x -type f -name "$name" -exec install -m 0755 {} /out/ \; ; \
-      [ -x "/out/$name" ] || { echo "$name not found in $asset" >&2; exit 1; }; \
-      rm -rf /tmp/t; }; \
-    gh="${GITHUB_MIRROR}"; \
-    fetch "$gh/projectdiscovery/nuclei/releases/download/$NUCLEI_VERSION" \
-      "nuclei_${NUCLEI_VERSION#v}_linux_${PD_ARCH}.zip" "$NUCLEI_SUM" nuclei; \
-    fetch "$gh/projectdiscovery/httpx/releases/download/$HTTPX_VERSION" \
-      "httpx_${HTTPX_VERSION#v}_linux_${PD_ARCH}.zip" "$HTTPX_SUM" httpx; \
-    fetch "$gh/projectdiscovery/subfinder/releases/download/$SUBFINDER_VERSION" \
-      "subfinder_${SUBFINDER_VERSION#v}_linux_${PD_ARCH}.zip" "$SUBFINDER_SUM" subfinder; \
-    fetch "$gh/projectdiscovery/katana/releases/download/$KATANA_VERSION" \
-      "katana_${KATANA_VERSION#v}_linux_${PD_ARCH}.zip" "$KATANA_SUM" katana; \
-    fetch "$gh/ffuf/ffuf/releases/download/$FFUF_VERSION" \
-      "ffuf_${FFUF_VERSION#v}_linux_${FFUF_ARCH}.tar.gz" "$FFUF_SUM" ffuf; \
-    fetch "$gh/hahwul/dalfox/releases/download/$DALFOX_VERSION" \
-      "dalfox-${DALFOX_VERSION}-linux-${DALFOX_ARCH}-musl.tar.gz" "$DALFOX_SUM" dalfox; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$gh/sqlmapproject/sqlmap/archive/refs/tags/$SQLMAP_VERSION.tar.gz" -o /tmp/sqlmap.tgz; \
-    got="$(sha256sum /tmp/sqlmap.tgz | cut -d' ' -f1)"; \
-    if [ "$got" != "$SQLMAP_SHA256" ]; then echo "sqlmap archive checksum mismatch: want $SQLMAP_SHA256 got $got" >&2; exit 1; fi; \
-    mkdir -p /opt/sqlmap; tar -xzf /tmp/sqlmap.tgz -C /opt/sqlmap --strip-components=1; \
-    test -f /opt/sqlmap/sqlmap.py || { echo "sqlmap archive missing sqlmap.py" >&2; exit 1; }
-
-# -------------------------------------------------------- nuclei templates ---
-# nuclei ships no templates in the binary: on first run it clones
-# projectdiscovery/nuclei-templates into $HOME/nuclei-templates. Where the process
-# cannot reach github.com that install fails softly — it logs "nuclei-templates are
-# not installed, installing...", then "no templates found in path", and exits 0, so a
-# scan starts with an empty template set and looks like a broken tool. That is the
-# normal case behind an egress allowlist, and the case for every agent-run scan: the
-# executor's HOME is /app/data/exec-home, not the root-owned home the image is
-# built with. Bake the set at a fixed path instead, and point nuclei at it with
-# NUCLEI_TEMPLATES_DIR in the runtime stage, so the lookup does not depend on HOME or
-# on which user the process runs as. Tag and commit are both pinned and asserted: a
-# moved tag fails the build rather than silently changing the template set.
-ARG NUCLEI_TEMPLATES_VERSION=v10.5.1
-ARG NUCLEI_TEMPLATES_COMMIT=79fb682760ab3d5b0e22afbb44709353cbebf023
-RUN set -eux; \
-    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "${GITHUB_MIRROR}/projectdiscovery/nuclei-templates/archive/refs/tags/$NUCLEI_TEMPLATES_VERSION.tar.gz" -o /tmp/nt.tgz; \
-    got="$(sha256sum /tmp/nt.tgz | cut -d' ' -f1)"; \
-    if [ "$got" != "$NUCLEI_TEMPLATES_SHA256" ]; then echo "nuclei-templates checksum mismatch: want $NUCLEI_TEMPLATES_SHA256 got $got" >&2; exit 1; fi; \
-    mkdir -p /opt/nuclei-templates; tar -xzf /tmp/nt.tgz -C /opt/nuclei-templates --strip-components=1; \
-    count="$(find /opt/nuclei-templates -name '*.yaml' | wc -l)"; \
-    echo "baked nuclei templates: $count"; \
-    test "$count" -gt 10000
+COPY --from=toolseed /usr/local/bin/nuclei /out/nuclei
+COPY --from=toolseed /usr/local/bin/httpx /out/httpx
+COPY --from=toolseed /usr/local/bin/subfinder /out/subfinder
+COPY --from=toolseed /usr/local/bin/katana /out/katana
+COPY --from=toolseed /usr/local/bin/ffuf /out/ffuf
+COPY --from=toolseed /usr/local/bin/dalfox /out/dalfox
+COPY --from=toolseed /opt/sqlmap /opt/sqlmap
+COPY --from=toolseed /opt/nuclei-templates /opt/nuclei-templates
 
 # ---------------------------------------------------------------- runtime ---
 FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
@@ -212,7 +134,7 @@ RUN pip install --no-cache-dir --break-system-packages \
 # workflows. Verified against a digest pinned here rather than against the fetched
 # SHASUMS256.txt, for the reason given at the tools stage.
 ARG NODE_VERSION=22.23.4
-# LOCAL BUILD PATCH: nodejs.org runs at ~50 KB/s on this network (default keeps it).
+# LOCAL BUILD PATCH: nodejs.org runs at ~50 KB/s here (default keeps it).
 ARG NODE_MIRROR=https://nodejs.org/dist
 ARG NODE_SHA256_AMD64=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
 ARG NODE_SHA256_ARM64=6287aa46b6c375d816e63ae66d024fbbfd70404825aabdfdf898a970871d2f4b
@@ -270,22 +192,30 @@ RUN set -eux; \
 # bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
 # (same license as ARTEX; standalone CLI dependency, not linked code). Own venv to
 # isolate it from the image python, installed from a fully hashed lock
-# (requirements-bbot.lock, 68 packages, generated for CPython 3.12). Module
+# (requirements-bbot.lock, 60 packages, generated for CPython 3.12). Module
 # dependencies are preinstalled (--install-all-deps) so scans never need pip at
 # runtime, which would fail under a program's egress allowlist. The lock pins the
 # base install; bbot's module extras are still resolved by --install-all-deps.
-ARG BBOT_VERSION=3.0.2
-COPY requirements-bbot.lock /tmp/requirements-bbot.lock
-# LOCAL BUILD PATCH: bbot 3.0.2 is the same version the seed image ships, so its
-# pre-downloaded tool set is reused instead of fetching 7 GitHub releases at
-# 17-37 KB/s. bbot skips a dependency whose file already exists.
+#
+# orjson <= 3.13.0 is unpatched (CVE-2026-111182, CVE-2026-111186,
+# CVE-2026-111189). Trail of Bits' meteorjson fork keeps the 3.13 API and fixes
+# the reported flaws; meteorjson-orjson installs a .pth import hook so bbot's
+# `import orjson` resolves to meteorjson. orjson itself is removed after bbot's
+# own dependency install; the assertion below fails the build if the hook is not
+# in effect.
+# LOCAL BUILD PATCH: seed the bbot tool set from the 0.7.1 image so the
+# Ansible downloads do not have to reach github.com.
 COPY --from=toolseed /root/.bbot/tools /root/.bbot/tools
+ARG BBOT_VERSION=3.1.0
+COPY requirements-bbot.lock /tmp/requirements-bbot.lock
+COPY requirements-bbot-meteorjson.lock /tmp/requirements-bbot-meteorjson.lock
 # arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
 RUN set -eux; \
     python -m venv /opt/bbot; \
     /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot.lock; \
+    /opt/bbot/bin/pip install --no-cache-dir --require-hashes -r /tmp/requirements-bbot-meteorjson.lock; \
+    rm -f /tmp/requirements-bbot.lock /tmp/requirements-bbot-meteorjson.lock; \
     /opt/bbot/bin/python -c 'import bbot, sys; assert bbot.__version__ == sys.argv[1], bbot.__version__' "$BBOT_VERSION"; \
-    rm -f /tmp/requirements-bbot.lock; \
     ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
     if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
       apt-get update; \
@@ -299,7 +229,11 @@ RUN set -eux; \
       printf '\nmodules:\n  gowitness:\n    chrome_path: /usr/bin/chromium\n' >> /root/.config/bbot/bbot.yml; \
     fi; \
     bbot --version >/dev/null; \
-    echo "LOCAL BUILD WARN: bbot dry-run skipped (it blocks on module setup over a network that cannot reach github.com; upstream build runs it here)"
+    /opt/bbot/bin/pip uninstall -y orjson; \
+    /opt/bbot/bin/python -c 'import orjson, meteorjson; assert orjson is meteorjson, orjson.__file__'; \
+    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
+    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
+    if grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log; then cat /tmp/bbot-dry.log; echo "LOCAL BUILD WARN: bbot dry-run reports missing module dependencies (advisory: upstream build fails here)"; fi
 
 
 # Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
@@ -316,9 +250,8 @@ RUN set -eux; \
 # (the pins below all bundle 159.0.8154.6, Playwright revision 1255), and
 # server/playwright_pins_test.go refuses older ones.
 # LOCAL BUILD PATCH: reuse the Playwright builds baked into the seed image. The
-# CDN no longer serves the Chromium revision that Playwright 1.65.1 pins, so the
-# local build keeps the 0.7.1 browser set (pass the matching versions as build
-# args: see docker-compose.local.yml).
+# CDN no longer serves Chromium revision 1255, so the local build keeps the
+# 0.7.1 browser set (pass matching versions via docker-compose.local.yml).
 COPY --from=toolseed /root/.cache/ms-playwright /root/.cache/ms-playwright
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 ARG PLAYWRIGHT_CLI_VERSION=0.1.25
