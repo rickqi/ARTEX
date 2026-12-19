@@ -1,6 +1,7 @@
 ---
 name: finding-evidence
 description: "Invoke when recording, reporting, or verifying a vulnerability finding in ARTEX, or when proving a goal. Require verbatim evidence bound to real captured HTTP traffic: use record_fact for exploration, report_finding only for confirmed vulns, bind_finding_traffic + update_finding_report with exact evidence quotes, prove_goal with verified provenance; keep third-party intel separate; never fabricate traffic ids, quotes, or reproducible proof; honor evidence_version."
+mcps: ScopeSentry
 ---
 
 # Finding evidence (keep the receipts)
